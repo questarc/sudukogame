@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Neon Sudoku</title>
+  <style>
+    :root {
+      --bg: #0b0c10;
+      --panel: #1f2833;
+      --cyan: #66fcf1;
+      --teal: #45a29e;
+      --pink: #ff2a85;
+      --text: #c5c6c7;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, sans-serif; }
+
+    body {
+      background-color: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 20px;
+    }
+
+    h1 {
+      color: var(--cyan);
+      text-shadow: 0 0 10px var(--cyan), 0 0 20px var(--teal);
+      margin-bottom: 10px;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+    }
+
+    .stats {
+      display: flex;
+      gap: 25px;
+      margin-bottom: 15px;
+      font-size: 1.1rem;
+    }
+
+    .stats span { color: var(--cyan); font-weight: bold; }
+
+    .board {
+      display: grid;
+      grid-template-columns: repeat(9, 1fr);
+      width: min(90vw, 450px);
+      height: min(90vw, 450px);
+      border: 3px solid var(--cyan);
+      box-shadow: 0 0 15px rgba(102, 252, 241, 0.4);
+      background: var(--panel);
+    }
+
+    .cell {
+      border: 1px solid #2c3531;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.4rem;
+      font-weight: bold;
+      cursor: pointer;
+      user-select: none;
+      transition: background 0.15s;
+    }
+
+    /* 3x3 Subgrid Borders */
+    .cell:nth-child(3n) { border-right: 2px solid var(--teal); }
+    .cell:nth-child(9n) { border-right: none; }
+    .cell:nth-child(n+19):nth-child(-n+27),
+    .cell:nth-child(n+46):nth-child(-n+54) { border-bottom: 2px solid var(--teal); }
+
+    .cell.fixed { color: #ffffff; cursor: default; }
+    .cell.user-input { color: var(--cyan); }
+    .cell.selected { background: rgba(102, 252, 241, 0.25); }
+    .cell.highlight { background: rgba(69, 162, 158, 0.15); }
+    .cell.error { color: var(--pink); text-shadow: 0 0 8px var(--pink); }
+
+    .controls {
+      margin-top: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      width: min(90vw, 450px);
+    }
+
+    .numpad {
+      display: grid;
+      grid-template-columns: repeat(9, 1fr);
+      gap: 6px;
+    }
+
+    button {
+      background: var(--panel);
+      color: var(--cyan);
+      border: 1px solid var(--teal);
+      padding: 10px 0;
+      font-size: 1.1rem;
+      font-weight: bold;
+      border-radius: 4px;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+
+    button:hover {
+      background: var(--cyan);
+      color: var(--bg);
+      box-shadow: 0 0 10px var(--cyan);
+    }
+
+    .actions {
+      display: flex;
+      gap: 10px;
+    }
+
+    .actions button { flex: 1; padding: 10px; font-size: 0.95rem; }
+
+    #message {
+      margin-top: 15px;
+      font-size: 1.2rem;
+      color: var(--pink);
+      height: 24px;
+      text-shadow: 0 0 8px var(--pink);
+    }
+  </style>
+</head>
+<body>
+
+  <h1>Neon Sudoku</h1>
+
+  <div class="stats">
+    <div>Mistakes: <span id="mistakes">0</span>/3</div>
+    <div>Time: <span id="timer">00:00</span></div>
+  </div>
+
+  <div class="board" id="board"></div>
+
+  <div class="controls">
+    <div class="numpad" id="numpad"></div>
+    <div class="actions">
+      <button onclick="newGame('easy')">Easy</button>
+      <button onclick="newGame('medium')">Medium</button>
+      <button onclick="newGame('hard')">Hard</button>
+      <button onclick="eraseCell()">Erase</button>
+    </div>
+  </div>
+
+  <div id="message"></div>
+
+  <script>
+    const boardEl = document.getElementById('board');
+    const numpadEl = document.getElementById('numpad');
+    const mistakesEl = document.getElementById('mistakes');
+    const timerEl = document.getElementById('timer');
+    const messageEl = document.getElementById('message');
+
+    let solution = [];
+    let board = [];
+    let fixed = [];
+    let selectedIdx = null;
+    let mistakes = 0;
+    let seconds = 0;
+    let timerInterval = null;
+    let gameOver = false;
+
+    // Simple Web Audio synth for retro clicks
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    function playTone(freq, type = 'sine', duration = 0.1) {
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + duration);
+    }
+
+    // Generate Numpad
+    for (let i = 1; i <= 9; i++) {
+      const btn = document.createElement('button');
+      btn.textContent = i;
+      btn.onclick = () => inputNumber(i);
+      numpadEl.appendChild(btn);
+    }
+
+    // Sudoku Generator Logic
+    function generateSudoku(holes) {
+      const grid = Array.from({ length: 9 }, () => Array(9).fill(0));
+      fillGrid(grid);
+      solution = grid.flat();
+      
+      const puzzle = [...solution];
+      let removed = 0;
+      while (removed < holes) {
+        const idx = Math.floor(Math.random() * 81);
+        if (puzzle[idx] !== 0) {
+          puzzle[idx] = 0;
+          removed++;
+        }
+      }
+      return puzzle;
+    }
+
+    function fillGrid(grid) {
+      for (let r = 0; r < 9; r++) {
+        for (let c = 0; c < 9; c++) {
+          if (grid[r][c] === 0) {
+            const nums = [1, 2, 3, 4, 5, 6, 7, 8, 9].sort(() => Math.random() - 0.5);
+            for (let num of nums) {
+              if (isValid(grid, r, c, num)) {
+                grid[r][c] = num;
+                if (fillGrid(grid)) return true;
+                grid[r][c] = 0;
+              }
+            }
+            return false;
+          }
+        }
+      }
+      return true;
+    }
+
+    function isValid(grid, r, c, num) {
+      for (let i = 0; i < 9; i++) {
+        if (grid[r][i] === num || grid[i][c] === num) return false;
+      }
+      const startR = Math.floor(r / 3) * 3;
+      const startC = Math.floor(c / 3) * 3;
+      for (let i = 0; i < 3; i++) {
+        for (let j = 0; j < 3; j++) {
+          if (grid[startR + i][startC + j] === num) return false;
+        }
+      }
+      return true;
+    }
+
+    function newGame(difficulty = 'medium') {
+      const holes = difficulty === 'easy' ? 32 : difficulty === 'hard' ? 50 : 42;
+      board = generateSudoku(holes);
+      fixed = board.map(val => val !== 0);
+      selectedIdx = null;
+      mistakes = 0;
+      seconds = 0;
+      gameOver = false;
+      mistakesEl.textContent = mistakes;
+      messageEl.textContent = '';
+      
+      clearInterval(timerInterval);
+      timerInterval = setInterval(() => {
+        if (!gameOver) {
+          seconds++;
+          const m = String(Math.floor(seconds / 60)).padStart(2, '0');
+          const s = String(seconds % 60).padStart(2, '0');
+          timerEl.textContent = `${m}:${s}`;
+        }
+      }, 1000);
+
+      renderBoard();
+    }
+
+    function renderBoard() {
+      boardEl.innerHTML = '';
+      board.forEach((val, idx) => {
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        if (fixed[idx]) cell.classList.add('fixed');
+        else if (val !== 0) cell.classList.add('user-input');
+
+        if (val !== 0 && val !== solution[idx]) cell.classList.add('error');
+        if (idx === selectedIdx) cell.classList.add('selected');
+        else if (selectedIdx !== null && isRelated(selectedIdx, idx)) cell.classList.add('highlight');
+
+        cell.textContent = val === 0 ? '' : val;
+        cell.onclick = () => selectCell(idx);
+        boardEl.appendChild(cell);
+      });
+    }
+
+    function isRelated(idx1, idx2) {
+      const r1 = Math.floor(idx1 / 9), c1 = idx1 % 9;
+      const r2 = Math.floor(idx2 / 9), c2 = idx2 % 9;
+      const b1 = Math.floor(r1 / 3) * 3 + Math.floor(c1 / 3);
+      const b2 = Math.floor(r2 / 3) * 3 + Math.floor(c2 / 3);
+      return r1 === r2 || c1 === c2 || b1 === b2;
+    }
+
+    function selectCell(idx) {
+      if (gameOver) return;
+      selectedIdx = idx;
+      playTone(440, 'sine', 0.05);
+      renderBoard();
+    }
+
+    function inputNumber(num) {
+      if (gameOver || selectedIdx === null || fixed[selectedIdx]) return;
+      board[selectedIdx] = num;
+
+      if (num !== solution[selectedIdx]) {
+        mistakes++;
+        mistakesEl.textContent = mistakes;
+        playTone(150, 'sawtooth', 0.2);
+        if (mistakes >= 3) {
+          gameOver = true;
+          messageEl.textContent = 'GAME OVER! Too many mistakes.';
+        }
+      } else {
+        playTone(660, 'sine', 0.1);
+        if (!board.includes(0) && board.every((v, i) => v === solution[i])) {
+          gameOver = true;
+          messageEl.textContent = 'VICTORY! Board Solved!';
+          playTone(880, 'triangle', 0.4);
+        }
+      }
+      renderBoard();
+    }
+
+    function eraseCell() {
+      if (gameOver || selectedIdx === null || fixed[selectedIdx]) return;
+      board[selectedIdx] = 0;
+      playTone(300, 'sine', 0.05);
+      renderBoard();
+    }
+
+    // Keyboard support
+    document.addEventListener('keydown', (e) => {
+      if (e.key >= '1' && e.key <= '9') inputNumber(Number(e.key));
+      if (e.key === 'Backspace' || e.key === 'Delete') eraseCell();
+    });
+
+    newGame('medium');
+  </script>
+</body>
+</html>
